@@ -67,7 +67,7 @@ A API está publicada e pode ser acessada sem instalar nada:
 
 | Token | Validade | Uso |
 |-------|----------|-----|
-| `access` | 60 minutos | Enviado no cabeçalho de cada requisição |
+| `access` | 25 minutos | Enviado no cabeçalho de cada requisição |
 | `refresh` | 12 horas | Usado em `POST /api/token/refresh/` para gerar um novo `access` |
 
 Quando o `access` expirar (erro 401), renove-o enviando o `refresh`:
@@ -113,6 +113,113 @@ const sensores = await resposta.json();
 ### Acessando o painel administrativo
 
 Abra https://gabrielly.alwaysdata.net/admin/ e entre com um usuário administrador (`is_staff`). Por ele é possível cadastrar usuários, laboratórios, sensores e outros registros pela interface web.
+
+---
+
+## Funcionalidades Extras Implementadas (5)
+
+O enunciado pede pelo menos cinco recursos extras. Estes são os cinco implementados e demonstráveis neste repositório. Todos os exemplos exigem o cabeçalho `Authorization: Bearer SEU_TOKEN` (veja **API em Produção**).
+
+| # | Recurso | Onde está no código |
+|---|---------|---------------------|
+| 1 | Ordenação nas consultas | `SensorReadingViewSet` (`OrderingFilter`) |
+| 2 | Resumo estatístico por sensor | Ação `statistics` em `SensorReadingViewSet` |
+| 3 | Documentação automática com Swagger | `smart_school/urls.py` (`drf-yasg`) |
+| 4 | Geração de leituras simuladas | Comando `api/management/commands/generate_readings.py` |
+| 5 | Consulta rápida de leituras recentes | Ações `recents` e `latest-per-sensor` |
+
+### 1. Ordenação nas consultas
+
+Permite ordenar a listagem de leituras por data da medição ou valor medido. O padrão é da leitura mais recente para a mais antiga.
+
+- **Campos:** `sr_measured_at` e `sr_measured_value` (use `-` para ordem decrescente).
+- **Como demonstrar:**
+
+```http
+GET https://gabrielly.alwaysdata.net/api/sensor-readings/?ordering=-sr_measured_value
+GET https://gabrielly.alwaysdata.net/api/sensor-readings/?ordering=sr_measured_at
+GET https://gabrielly.alwaysdata.net/api/sensor-readings/?sr_sen=1&ordering=-sr_measured_at
+```
+
+Os resultados mudam de ordem conforme o campo. Os filtros `sr_sen`, `sr_measured_at__gte`, `sr_measured_at__lte` e `sr_measured_at__date` podem ser combinados com a ordenação.
+
+### 2. Resumo estatístico por sensor
+
+Retorna a quantidade de leituras, o valor mínimo, o máximo e a média de um sensor.
+
+- **Parâmetro obrigatório:** `sr_sen` (ID do sensor).
+- **Como demonstrar:**
+
+```http
+GET https://gabrielly.alwaysdata.net/api/sensor-readings/statistics/?sr_sen=1
+```
+
+Resposta de exemplo:
+
+```json
+{
+  "sensor_id": 1,
+  "statistics": {
+    "total_count": 12,
+    "min_value": "21.40",
+    "max_value": "33.10",
+    "average_value": "26.85"
+  }
+}
+```
+
+Sem `sr_sen`, a API responde `400`; para um sensor sem leituras, responde `404`.
+
+### 3. Documentação automática com Swagger
+
+Todos os endpoints, parâmetros e corpos de requisição e resposta são documentados automaticamente e podem ser testados no navegador.
+
+- **Como demonstrar:** abra `https://gabrielly.alwaysdata.net/swagger/` (ou `https://gabrielly.alwaysdata.net/redoc/`), use **Authorize** com `Bearer SEU_TOKEN` e execute qualquer rota pelo botão **Try it out**.
+
+### 4. Geração de leituras simuladas
+
+Comando personalizado do Django que cria uma leitura para cada sensor ativo, sem precisar de dispositivo físico.
+
+- **Como demonstrar** (dentro da pasta `smart_school/`):
+
+```bash
+python manage.py generate_readings
+```
+
+Saída esperada: `Sucesso! N leituras simuladas foram geradas.` Depois, confira as novas leituras em `GET /api/sensor-readings/`.
+
+### 5. Consulta rápida de leituras recentes
+
+Duas consultas prontas, sem informar datas manualmente:
+
+| Endpoint | O que retorna |
+|----------|---------------|
+| `GET /api/sensor-readings/recents/` | Todas as leituras das **últimas 24 horas**, com o total de registros |
+| `GET /api/sensor-readings/latest-per-sensor/` | A **última leitura de cada sensor** |
+
+- **Como demonstrar:**
+
+```http
+GET https://gabrielly.alwaysdata.net/api/sensor-readings/recents/
+GET https://gabrielly.alwaysdata.net/api/sensor-readings/latest-per-sensor/
+```
+
+---
+
+## Recursos Adicionais além do Enunciado
+
+Itens implementados que vão além do que o enunciado exige:
+
+- **Hospedagem em produção no Alwaysdata**, com banco MariaDB, variáveis de ambiente para credenciais e arquivos estáticos servidos pelo WhiteNoise (veja **Deploy no Alwaysdata**).
+- **Endpoint `GET /api/me/`:** devolve os dados do usuário dono do token, acessível a qualquer perfil autenticado, para o front-end restaurar o perfil ao recarregar a página.
+- **Login enriquecido:** a resposta de `POST /api/token/` inclui, além de `access` e `refresh`, o objeto `user` (id, username, nome, foto, `is_staff`, `is_superuser`). O token de acesso também carrega `username`, `is_staff` e `is_superuser` para a interface.
+- **Quinto tipo de sensor:** além de temperatura, umidade, luminosidade e contador, o `TextChoices` `SensorFunctionChoices` inclui **Qualidade do Ar** (`QUALIDADE_AR`, em PPM).
+- **Leituras imutáveis:** uma leitura registrada não pode ser editada (`PUT`/`PATCH` são bloqueados), preservando o histórico.
+- **Bloqueio de leituras inativas:** a API recusa novas leituras quando o sensor **ou** o microcontrolador associado está inativo, com mensagem de erro clara.
+- **Proteção do histórico:** as chaves estrangeiras usam `on_delete=PROTECT`, então excluir um sensor, microcontrolador, modelo ou laboratório com registros relacionados não apaga as leituras.
+- **Gestão de usuários restrita:** somente o superusuário lista, cria e edita usuários; senhas são gravadas como hash do Django.
+- **Dados de apoio:** o script `popula_csv.py` importa os CSVs da pasta `data/`, cria as unidades de medida e gera 100 leituras simuladas dentro de faixas coerentes para cada tipo de sensor (por exemplo, temperatura entre 18 e 35 °C).
+- **Evidências de teste:** a pasta `Validates/` reúne capturas de tela de login, listagem de usuários e expiração de token, e a pasta `Docs/` guarda o enunciado e a documentação do projeto.
 
 ---
 
@@ -396,8 +503,8 @@ Além do CRUD padrão, há ações customizadas em `sensor-readings`, otimizadas
 | Método | Endpoint | Descrição |
 |--------|----------|-----------|
 | `GET` | `/api/sensor-readings/statistics/?sr_sen=ID` | Resumo estatístico de um sensor (total de registros, valor mínimo, máximo e média) |
-| `GET` | `/api/sensor-readings/recentes/` | Leituras registradas nas últimas 24 horas |
-| `GET` | `/api/sensor-readings/ultima-por-sensor/` | Leitura mais recente (último estado) de cada sensor |
+| `GET` | `/api/sensor-readings/recents/` | Leituras registradas nas últimas 24 horas |
+| `GET` | `/api/sensor-readings/latest-per-sensor/` | Leitura mais recente (último estado) de cada sensor |
 
 ---
 
